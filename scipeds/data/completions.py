@@ -1,4 +1,5 @@
 import warnings
+from collections.abc import Iterable
 
 import pandas as pd
 
@@ -11,6 +12,36 @@ from scipeds.utils import (
     calculate_effect_size,
     calculate_rel_rate,
 )
+
+
+def _normalize_unitids(unitids: Iterable[int] | None) -> list[int] | None:
+    """Normalize a unitid filter into a list of Python ints.
+
+    Accepts any array-like of unitids (list, tuple, set, numpy array, pandas
+    Series) and returns a list of Python ints, or None when no filter was
+    requested. Normalizing up front avoids the ambiguous-truth-value error that
+    numpy arrays raise when they are used directly in a boolean context.
+
+    Args:
+        unitids (Iterable[int], Optional): Unitids to filter on. Default: None
+
+    Returns:
+        Optional[list[int]]: Normalized unitids, or None if no filter was requested.
+    """
+    if unitids is None:
+        return None
+    # numpy arrays and pandas Series both expose tolist(); a 0-d array does not
+    # survive the iteration below, so it is rejected with a clear message.
+    if hasattr(unitids, "tolist"):
+        unitids = unitids.tolist()
+    try:
+        normalized = [int(unitid) for unitid in unitids]
+    except TypeError as exc:
+        raise ValueError(
+            "filter_unitids must be an array-like of unitids (list, tuple, set, "
+            f"numpy array or pandas Series), got {type(unitids).__name__}"
+        ) from exc
+    return normalized or None
 
 
 class CompletionsQueryEngine(IPEDSQueryEngine):
@@ -79,7 +110,7 @@ ORDER BY {field_group_cols};"""
         group_total_cols: list[str],
         total_cols: list[str],
         taxonomy: str | None = None,
-        unitids: list[int] | None = None,
+        unitids: Iterable[int] | None = None,
     ) -> str:
         """Format the query according to the provided arguments.
 
@@ -108,7 +139,9 @@ ORDER BY {field_group_cols};"""
             group_total_cols (list[str]): Grouping-only aggregation
             total_cols (list[str]): Highest level of aggregation
             taxonomy (str, Optional): Taxonomy to filter on. Default: None
-            unitids (list[int], Optional): List of unitids to filter on. Default: None
+            unitids (Iterable[int], Optional): Unitids to filter on. Accepts any
+                array-like of unitids (list, tuple, set, numpy array, pandas Series).
+                Default: None
 
         Returns:
             str: Formatted query
@@ -118,9 +151,11 @@ ORDER BY {field_group_cols};"""
             f"WHERE {taxonomy} IN (SELECT UNNEST($taxonomy_values))" if taxonomy else ""
         )
         # Filter to only the institutions we want to keep if specified
-        unitid_filter = (
-            f"AND unitid IN ({', '.join([str(unitid) for unitid in unitids])})" if unitids else ""
-        )
+        unitid_filter = ""
+        if (normalized_unitids := _normalize_unitids(unitids)) is not None:
+            unitid_filter = (
+                f"AND unitid IN ({', '.join([str(unitid) for unitid in normalized_unitids])})"
+            )
 
         def format_subquery(cols: list[str], name: str, filter: str = "") -> str:
             """Aggregate degrees, grouping by relevant columns, into a specified variable.
@@ -244,7 +279,7 @@ ORDER BY {field_group_cols};"""
         by_year: bool = False,
         rel_rate: bool = False,
         show_query: bool = False,
-        filter_unitids: list[int] | None = None,
+        filter_unitids: Iterable[int] | None = None,
     ) -> pd.DataFrame:
         """Aggregate completions (subject to filters) for fields within the given roll-up,
         aggregating by selected grouping and subject to the applied filters
@@ -259,7 +294,9 @@ ORDER BY {field_group_cols};"""
                 also adds associated variables. Default: False
             show_query (bool): Whether to print the query and parameters before executing.
                 Default: False
-            filter_unitids (list[int], Optional): List of unitids to filter on. Default: None
+            filter_unitids (Iterable[int], Optional): Unitids to filter on. Accepts any
+                array-like of unitids (list, tuple, set, numpy array, pandas Series).
+                Default: None
 
         Returns:
             pd.DataFrame: Completions within fields in the roll-up,
@@ -311,7 +348,7 @@ ORDER BY {field_group_cols};"""
         by_year: bool = False,
         rel_rate: bool = False,
         show_query: bool = False,
-        filter_unitids: list[int] | None = None,
+        filter_unitids: Iterable[int] | None = None,
     ) -> pd.DataFrame:
         """Compute aggregate counts for all fields in a given taxonomy
 
@@ -325,7 +362,9 @@ ORDER BY {field_group_cols};"""
             rel_rate (bool): Whether to calculate relative representation. Default: False
             show_query (bool): Whether to print the query and parameters before executing.
                 Default: False
-            filter_unitids (list[int], Optional): List of unitids to filter on. Default: None
+            filter_unitids (Iterable[int], Optional): Unitids to filter on. Accepts any
+                array-like of unitids (list, tuple, set, numpy array, pandas Series).
+                Default: None
 
         Returns:
             pd.DataFrame: Relative rates by grouping for each field in taxonomy
@@ -374,7 +413,7 @@ ORDER BY {field_group_cols};"""
         rel_rate: bool = False,
         effect_size: bool = False,
         show_query: bool = False,
-        filter_unitids: list[int] | None = None,
+        filter_unitids: Iterable[int] | None = None,
     ) -> pd.DataFrame:
         """Get intersectional degree counts and rates within intersectional subgroups"
 
@@ -389,7 +428,9 @@ ORDER BY {field_group_cols};"""
             effect_size (bool): Whether to compute effect size. Default: False
             show_query (bool): Whether to print the query and parameters before executing.
                 Default: False
-            filter_unitids (list[int], Optional): List of unitids to filter on. Default: None
+            filter_unitids (Iterable[int], Optional): Unitids to filter on. Accepts any
+                array-like of unitids (list, tuple, set, numpy array, pandas Series).
+                Default: None
 
         Returns:
             pd.DataFrame: Completions in fields contained within roll-up, aggregated by
@@ -445,7 +486,7 @@ ORDER BY {field_group_cols};"""
         rel_rate: bool = False,
         effect_size: bool = False,
         show_query: bool = False,
-        filter_unitids: list[int] | None = None,
+        filter_unitids: Iterable[int] | None = None,
     ) -> pd.DataFrame:
         """Aggregate completions (subject to filters) for all fields
         within a given taxonomy at each university
@@ -462,7 +503,9 @@ ORDER BY {field_group_cols};"""
             effect_size (bool): Whether to compute effect size. Default: False
             show_query (bool): Whether to print the query and parameters before executing.
                 Default: False
-            filter_unitids (list[int], Optional): List of unitids to filter on. Default: None
+            filter_unitids (Iterable[int], Optional): Unitids to filter on. Accepts any
+                array-like of unitids (list, tuple, set, numpy array, pandas Series).
+                Default: None
 
         Returns:
             pd.DataFrame: Completions in each field in the taxonomy, aggregated by
